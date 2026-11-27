@@ -41,12 +41,31 @@ WARNING_RE = re.compile(r"(?i)(\bwarn|warning\b|deprecat)")
 # Exception class names such as ZeroDivisionError, NullPointerException, KeyError: ...
 EXC_NAME_RE = re.compile(r"\b[A-Z]\w*(Error|Exception)\b")
 
+# A severity the tool states itself beats keyword guessing:
+#   compiler diagnostics  "main.cpp:14:35: note: ... failed"  -> note, not an error
+#   verbose log levels    "gyp verb `which` failed ..."       -> chatter, not an error
+DIAG_RE = re.compile(r"^\S+?:\d+(?::\d+)?:\s+(fatal error|error|warning|note|remark)\b")
+QUIET_LEVEL_RE = re.compile(
+    r"^(?:\S+ )?(?:verb|verbose|sill|silly|timing|http|info|debug|trace)\s|^\[?(?:DEBUG|TRACE|VERBOSE)\]?[:\s]"
+)
+# Lines that point from deep inside a library back to the user's code.
+CAUSE_RE = re.compile(r"required from here|^\s*--> \S+:\d+")
+# Result lines worth keeping even when nothing failed.
+SUMMARY_RE = re.compile(
+    r"(?i)\b(added|removed|changed|audited|up to date)\b.*\bpackages?\b|"
+    r"\b\d+ (passed|failed|tests?|errors?|warnings?)\b|\bran \d+ tests?\b|"
+    r"\b(build|compilation|compiled)\b.*\b(succeeded|successful|finished|failed)\b"
+)
+
 LOCATION_RES = [
     re.compile(r'File "([^"]+)", line (\d+)'),  # Python
-    re.compile(r"(?<![\w/.-])((?:[\w.-]+/)*[\w.-]+\.[A-Za-z][A-Za-z0-9]{0,5}):(\d+)(?::\d+)?"),  # path:line[:col]
-    re.compile(r"((?:[\w.-]+/)*[\w.-]+\.[A-Za-z][A-Za-z0-9]{0,5})\((\d+),\d+\)"),  # tsc / msbuild
+    re.compile(r"(?<![\w/.+-])(/?(?:[\w.+-]+/)*[\w.+-]+\.[A-Za-z][A-Za-z0-9]{0,5}):(\d+)(?::\d+)?"),  # path:line[:col]
+    re.compile(r"(/?(?:[\w.+-]+/)*[\w.+-]+\.[A-Za-z][A-Za-z0-9]{0,5})\((\d+),\d+\)"),  # tsc / msbuild
 ]
-LOCATION_IGNORE = re.compile(r"^(https?|localhost|\d+\.\d+|<)|site-packages|node_modules|^/usr/lib")
+# Not the user's code: system headers, installed packages, runtimes, pseudo-files.
+LOCATION_IGNORE = re.compile(
+    r"^(https?|localhost|\d+\.\d+|<|node:)|site-packages|dist-packages|node_modules|^/(usr|opt|Library|nix)/"
+)
 
 # A stack frame as printed by JS/Java/C#/Go: "at fn (file.js:12:3)", "at com.x.Y(Y.java:9)", "at node:fs:196:21".
 FRAME_RE = re.compile(r"(^|\s)at\s+\S.*(:\d+(:\d+)?\)?|\((native|<anonymous>)\))\s*\{?$")
@@ -54,7 +73,12 @@ FRAME_RE = re.compile(r"(^|\s)at\s+\S.*(:\d+(:\d+)?\)?|\((native|<anonymous>)\))
 DIGITS_RE = re.compile(r"\d+")
 
 # Priorities: lower = more important.
-P_ERROR, P_ERROR_CTX, P_TAIL, P_HEAD, P_WARN, P_WARN_CTX = range(6)
+P_KEY = 0  # first error, last error block, errors located in the user's own files
+P_KEY_CTX = P_TAIL = 1
+P_ERROR = 2
+P_ERROR_CTX = P_HEAD = P_SUMMARY = 3
+P_WARN = 4
+P_WARN_CTX = 5
 
 
 @dataclass
@@ -88,6 +112,8 @@ class Report:
     shown: list[int]  # indices into entries
     errors: int = 0
     warnings: int = 0
+    first_error: int | None = None  # 0-based line index
+    last_error: int | None = None
     locations: list[str] = field(default_factory=list)
 
 
@@ -105,6 +131,12 @@ def clean(raw: str) -> list[str]:
 
 
 def classify(text: str) -> str:
+    m = DIAG_RE.match(text)
+    if m:
+        sev = m.group(1)
+        return "error" if "error" in sev else "warning" if sev == "warning" else "plain"
+    if QUIET_LEVEL_RE.match(text):
+        return "plain"
     if (ERROR_RE.search(text) or EXC_NAME_RE.search(text)) and not BENIGN_RE.search(text):
         return "error"
     if WARNING_RE.search(text):
@@ -177,6 +209,29 @@ def traceback_spans(entries: list[Entry]) -> set[int]:
     return keep
 
 
+def user_location(text: str) -> bool:
+    for rx in LOCATION_RES:
+        for m in rx.finditer(text):
+            if not LOCATION_IGNORE.search(m.group(1)):
+                return True
+    return False
+
+
+def key_errors(entries: list[Entry], max_gap: int = 3) -> set[int]:
+    """The errors most likely to matter: the first one (compilers: everything after is fallout),
+    the last block (build tools: the verdict) and any that point into the user's own files."""
+    errs = [i for i, e in enumerate(entries) if e.kind == "error"]
+    if not errs:
+        return set()
+    key = {errs[0], errs[-1]}
+    for a, b in zip(reversed(errs[:-1]), reversed(errs[1:])):
+        if entries[b].first - entries[a].last - 1 > max_gap:  # measured in lines, not entries
+            break
+        key.add(a)
+    key.update(i for i in errs if user_location(entries[i].text))
+    return key
+
+
 def find_locations(lines: list[str], entries: list[Entry], tb: set[int], limit: int = 12) -> list[str]:
     seen: dict[str, None] = {}
     for ei, e in enumerate(entries):
@@ -208,22 +263,29 @@ def analyse(lines: list[str], head: int, tail: int, context: int, budget: int) -
         want(i, P_TAIL)
     tb = traceback_spans(entries)
     for i in tb:
-        want(i, P_ERROR)
+        want(i, P_KEY_CTX)
+    key = key_errors(entries)
     for i, e in enumerate(entries):
         if e.kind == "error":
-            want(i, P_ERROR)
+            want(i, P_KEY if i in key else P_ERROR)
             for d in range(1, context + 1):
-                want(i - d, P_ERROR_CTX)
-                want(i + d, P_ERROR_CTX)
+                want(i - d, P_KEY_CTX if i in key else P_ERROR_CTX)
+                want(i + d, P_KEY_CTX if i in key else P_ERROR_CTX)
+        elif CAUSE_RE.search(e.text):
+            want(i, P_KEY_CTX)
+        elif SUMMARY_RE.search(e.text):
+            want(i, P_SUMMARY)
         elif e.kind == "warning":
             want(i, P_WARN)
             want(i + 1, P_WARN_CTX)
 
     # Fill the budget by priority; within a priority, prefer later output (closer to the verdict).
-    ranked = sorted(prio, key=lambda i: (prio[i], -i))
-    # Spare budget goes to the remaining entries, latest first: nothing is hidden without need.
-    ranked += [i for i in range(n - 1, -1, -1) if i not in prio]
-    shown = sorted(ranked[:budget])
+    if n <= budget:
+        shown = list(range(n))  # everything fits: hide nothing
+    else:
+        ranked = sorted(prio, key=lambda i: (prio[i], -i))
+        shown = sorted(ranked[:budget])
+    errs = [e for e in entries if e.kind == "error"]
 
     return Report(
         lines=lines,
@@ -231,6 +293,8 @@ def analyse(lines: list[str], head: int, tail: int, context: int, budget: int) -
         shown=shown,
         errors=sum(1 for e in entries if e.kind == "error"),
         warnings=sum(1 for e in entries if e.kind == "warning"),
+        first_error=errs[0].first if errs else None,
+        last_error=errs[-1].first if errs else None,
         locations=find_locations(lines, entries, tb),
     )
 
@@ -269,7 +333,10 @@ def render(rep: Report, max_chars: int) -> str:
 
 
 def summary(rep: Report, shown_lines: int) -> str:
-    parts = [f"errors: {rep.errors}", f"warnings: {rep.warnings}", f"shown {shown_lines}/{len(rep.lines)} lines"]
+    err = f"errors: {rep.errors}"
+    if rep.first_error is not None:
+        err += f" (first L{rep.first_error + 1}, last L{rep.last_error + 1})"  # type: ignore[operator]
+    parts = [err, f"warnings: {rep.warnings}", f"shown {shown_lines}/{len(rep.lines)} lines"]
     s = " · ".join(parts)
     if rep.locations:
         s += "\nlocations: " + ", ".join(rep.locations)

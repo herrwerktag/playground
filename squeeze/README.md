@@ -65,7 +65,30 @@ locations: src/util.py:88, src/app.py:42, src/calc.py:7
 | `--timeout` | – | Befehl nach N Sekunden abbrechen |
 | `--log` | `$SQUEEZE_DIR` oder `/tmp/squeeze/` | Pfad des vollständigen Logs |
 
-Ist das Budget knapp, gilt diese Rangfolge: Fehler, dann Fehlerkontext und Ende, dann
-Anfang, dann Warnungen. Innerhalb einer Stufe gewinnt die spätere Ausgabe, weil sie näher am Ergebnis liegt.
+## Wie es entscheidet
+
+**Der angegebene Schweregrad schlägt Schlüsselwörter.** `main.cpp:9:5: note: … failed` ist eine
+Notiz, kein Fehler, und `gyp verb \`which\` failed` ist Geplauder auf Verbose-Ebene. Erst wenn ein
+Werkzeug nichts selbst angibt, entscheiden Wörter wie *error*, *failed* oder *Exception*.
+
+**Nicht alle Fehler sind gleich wichtig.** Ganz oben stehen:
+- der **erste** Fehler (bei Compilern ist alles danach oft Folgeschaden),
+- der **letzte Fehlerblock** (bei Build-Tools das Urteil),
+- Fehler, die in **eigene Dateien** zeigen (nicht `/usr/include`, `node_modules`, `site-packages` …),
+  dazu Rückverweise wie `main.cpp:13:14: required from here`.
+
+Passt alles ins Budget, wird alles gezeigt. Sonst gilt diese Rangfolge: Schlüsselfehler, dann
+deren Kontext und das Ende, dann übrige Fehler, dann Anfang und Ergebniszeilen (`added 493 packages`,
+`12 passed`), dann Warnungen.
+
+## Erprobt an echter Ausgabe
+
+| Fall | Zeilen | gezeigt | „Fehler“ vorher → nachher |
+|---|---|---|---|
+| `g++`, Template-Fehler (fehlender `operator<`/`<<`) | 476 | 50 | 49 → 7, Fundstellen genau die 4 eigenen Bugs |
+| `npm install node-sass@4` auf Node 22 | 101 | 32 | 44 → 21, Ursache (`print` ohne Klammern → braucht Python 2) sichtbar |
+| `npm install` alter Pakete (erfolgreich) | 44 | 24 | 21 Deprecations als eine Zeile, `added 493 packages` sichtbar |
+
+Jeder dieser Läufe hat Fehler in `squeeze` aufgedeckt, die jetzt als Regressionstests festgehalten sind.
 
 Nur Python-Standardbibliothek, keine Abhängigkeiten. Tests: `cd squeeze && python3 -m unittest`.

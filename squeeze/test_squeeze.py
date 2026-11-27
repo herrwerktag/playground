@@ -42,6 +42,16 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(sq.classify("warning: unused variable"), "warning")
 
 
+    def test_declared_severity_beats_keywords(self):
+        # found on a real g++ template error: hundreds of "note: ... failed" lines were counted as errors
+        self.assertEqual(sq.classify("/usr/include/c++/13/ostream:554:5: note:   template argument deduction/substitution failed:"), "plain")
+        self.assertEqual(sq.classify("main.cpp:15:12: error: 'x' was not declared in this scope"), "error")
+        self.assertEqual(sq.classify("main.c:3:1: warning: unused variable 'y'"), "warning")
+        # found on a real npm/node-gyp run: a harmless probe at verbose level looked like the failure
+        self.assertEqual(sq.classify("gyp verb `which` failed Error: not found: python2"), "plain")
+        self.assertEqual(sq.classify("gyp ERR! configure error"), "error")
+
+
 class GroupTest(unittest.TestCase):
     def test_runs_differing_only_in_numbers_collapse(self):
         entries = sq.group([f"step {i} ok" for i in range(50)] + ["end"])
@@ -82,6 +92,25 @@ class AnalyseTest(unittest.TestCase):
         lines = [f"warning: w{c}" for c in "abcdefghij"] + ["added 493 packages"] + [f"t{c}" for c in "abcdefghij"]
         rep = sq.analyse(lines, head=0, tail=5, context=0, budget=60)
         self.assertEqual(len(rep.shown), len(rep.entries))
+
+    def test_key_errors_first_last_block_and_user_files(self):
+        lines = (["lib/a.c:1:1: error: first"] + ["filler"] * 10 +
+                 ["/usr/include/x.h:5:1: error: in a system header"] + ["filler"] * 10 +
+                 ["src/me.c:9:2: error: in my file"] + ["filler"] * 10 +
+                 ["/usr/include/y.h:1:1: error: late"] + ["filler"] * 10 +
+                 ["make: *** [all] Error 1", "error: build failed"])
+        entries = sq.group(lines)
+        key = {entries[i].text for i in sq.key_errors(entries)}
+        self.assertIn("lib/a.c:1:1: error: first", key)
+        self.assertIn("src/me.c:9:2: error: in my file", key)
+        self.assertIn("make: *** [all] Error 1", key)
+        self.assertIn("error: build failed", key)
+        self.assertNotIn("/usr/include/x.h:5:1: error: in a system header", key)
+
+    def test_absolute_user_paths_count_system_paths_do_not(self):
+        rep = sq.analyse(["/home/me/proj/src/a.cpp:7:3: error: boom",
+                          "/usr/include/c++/13/bits/stl_algo.h:9:1: error: deep"], 0, 0, 0, 10)
+        self.assertEqual(rep.locations, ["/home/me/proj/src/a.cpp:7"])
 
     def test_pseudo_files_are_not_locations(self):
         rep = sq.analyse(['  File "<string>", line 1', "SyntaxError: bad"], 0, 0, 2, 10)
