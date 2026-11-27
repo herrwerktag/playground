@@ -46,7 +46,10 @@ LOCATION_RES = [
     re.compile(r"(?<![\w/.-])((?:[\w.-]+/)*[\w.-]+\.[A-Za-z][A-Za-z0-9]{0,5}):(\d+)(?::\d+)?"),  # path:line[:col]
     re.compile(r"((?:[\w.-]+/)*[\w.-]+\.[A-Za-z][A-Za-z0-9]{0,5})\((\d+),\d+\)"),  # tsc / msbuild
 ]
-LOCATION_IGNORE = re.compile(r"^(https?|localhost|\d+\.\d+)|site-packages|node_modules|<frozen|^/usr/lib")
+LOCATION_IGNORE = re.compile(r"^(https?|localhost|\d+\.\d+|<)|site-packages|node_modules|^/usr/lib")
+
+# A stack frame as printed by JS/Java/C#/Go: "at fn (file.js:12:3)", "at com.x.Y(Y.java:9)", "at node:fs:196:21".
+FRAME_RE = re.compile(r"(^|\s)at\s+\S.*(:\d+(:\d+)?\)?|\((native|<anonymous>)\))\s*\{?$")
 
 DIGITS_RE = re.compile(r"\d+")
 
@@ -56,13 +59,22 @@ P_ERROR, P_ERROR_CTX, P_TAIL, P_HEAD, P_WARN, P_WARN_CTX = range(6)
 
 @dataclass
 class Entry:
-    """One line, or a run of consecutive lines that only differ in their numbers."""
+    """One line, or a run of consecutive lines collapsed into one entry.
+
+    mode "same":   lines that only differ in their numbers (shown: first, last)
+    mode "frames": a stack trace's frames                  (shown: first, count)
+    mode "prefix": one-line warnings sharing a prefix,
+                   e.g. "npm warn deprecated X: ..."        (shown: first, names of the rest)
+    """
 
     first: int  # 0-based index of first line
     last: int  # 0-based index of last line
     text: str
     last_text: str
     kind: str = "plain"  # plain | error | warning
+    mode: str = "same"
+    prefix: str = ""
+    items: list[str] = field(default_factory=list)
 
     @property
     def count(self) -> int:
@@ -100,19 +112,44 @@ def classify(text: str) -> str:
     return "plain"
 
 
+def split_prefix(line: str) -> tuple[str, str] | None:
+    """For a self-contained one-line message, return (first three words, distinguishing word)."""
+    parts = line.split(None, 3)
+    if len(parts) < 4 or line[:1].isspace():
+        return None
+    rest = line.split(parts[2], 1)[1]
+    if rest[:1] != " " or rest[1:2].isspace() or line.rstrip()[-1] in "{[(":
+        return None  # indented continuation or the opening line of a multi-line block
+    return " ".join(parts[:3]), parts[3].split()[0].rstrip(":,")
+
+
 def group(lines: list[str]) -> list[Entry]:
-    """Collapse runs of lines that are identical once digits are ignored."""
     entries: list[Entry] = []
     prev_key = None
     for i, line in enumerate(lines):
         kind = classify(line)
         # Error lines are only merged when exactly identical: distinct failures must stay visible.
         key = (kind, line) if kind == "error" else (kind, DIGITS_RE.sub("#", line))
-        if entries and key == prev_key and line.strip():
-            entries[-1].last = i
-            entries[-1].last_text = line
+        cur = entries[-1] if entries else None
+        is_frame = bool(FRAME_RE.search(line))
+        pre = split_prefix(line) if kind == "warning" else None
+
+        if cur and is_frame and (cur.mode == "frames" or (cur.count == 1 and FRAME_RE.search(cur.text))):
+            cur.mode = "frames"
+        elif cur and cur.mode == "same" and key == prev_key and line.strip():
+            pass
+        elif cur and pre and cur.kind == "warning" and cur.mode in ("same", "prefix") and \
+                (cur.prefix or (split_prefix(cur.last_text) or ("", ""))[0]) == pre[0] and \
+                (cur.mode == "prefix" or cur.count == 1):
+            if cur.mode != "prefix":
+                cur.mode, cur.prefix = "prefix", pre[0]
+                cur.items = [split_prefix(cur.text)[1]]  # type: ignore[index]
+            cur.items.append(pre[1])
         else:
             entries.append(Entry(i, i, line, line, kind))
+            prev_key = key
+            continue
+        cur.last, cur.last_text = i, line
         prev_key = key
     return entries
 
@@ -184,6 +221,8 @@ def analyse(lines: list[str], head: int, tail: int, context: int, budget: int) -
 
     # Fill the budget by priority; within a priority, prefer later output (closer to the verdict).
     ranked = sorted(prio, key=lambda i: (prio[i], -i))
+    # Spare budget goes to the remaining entries, latest first: nothing is hidden without need.
+    ranked += [i for i in range(n - 1, -1, -1) if i not in prio]
     shown = sorted(ranked[:budget])
 
     return Report(
@@ -204,7 +243,9 @@ def render(rep: Report, max_chars: int) -> str:
         return s if len(s) <= max_chars else s[: max_chars - 12] + f" …(+{len(s) - max_chars + 12} chars)"
 
     def gap(a: int, b: int) -> None:  # a, b are 0-based line indices, inclusive
-        if b >= a:
+        if b == a:  # a one-line hint would cost as much as the line itself
+            out.append(f"{a + 1:>{num_w}} │ {clip(rep.lines[a])}")
+        elif b > a:
             out.append(f"{'':>{num_w}} ┆ … {b - a + 1} lines omitted (L{a + 1}–L{b + 1}) …")
 
     cursor = 0
@@ -213,7 +254,12 @@ def render(rep: Report, max_chars: int) -> str:
         gap(cursor, e.first - 1)
         mark = {"error": "!", "warning": "~"}.get(e.kind, " ")
         out.append(f"{e.first + 1:>{num_w}}{mark}│ {clip(e.text)}")
-        if e.count > 1:
+        if e.mode == "frames" and e.count > 1:
+            out.append(f"{'':>{num_w}} ┆ … {e.count - 1} more stack frames (L{e.first + 2}–L{e.last + 1}) …")
+        elif e.mode == "prefix" and e.count > 2:
+            names = ", ".join(e.items[1:])
+            out.append(f"{'':>{num_w}} ┆ … {e.count - 1} more '{e.prefix}' (L{e.first + 2}–L{e.last + 1}): {clip(names)}")
+        elif e.count > 1:
             if e.count > 2:
                 out.append(f"{'':>{num_w}} ┆ … {e.count - 2} similar lines …")
             out.append(f"{e.last + 1:>{num_w}}{mark}│ {clip(e.last_text)}")
@@ -316,7 +362,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         rep = analyse(lines, args.head, args.tail, args.context, args.budget)
     body = render(rep, args.max_chars)
-    shown_lines = sum(min(rep.entries[i].count, 2) for i in rep.shown)
+    shown_lines = sum(1 if rep.entries[i].mode != "same" else min(rep.entries[i].count, 2) for i in rep.shown)
 
     print(header)
     print(summary(rep, shown_lines))

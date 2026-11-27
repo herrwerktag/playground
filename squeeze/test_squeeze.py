@@ -54,7 +54,40 @@ class GroupTest(unittest.TestCase):
         self.assertEqual(len(entries), 5)
 
 
+    def test_stack_frames_collapse_to_first(self):
+        lines = ["Error: boom"] + [f"    at fn{i} (/app/x{i}.js:{i}:3)" for i in range(8)] + ["after"]
+        entries = sq.group(lines)
+        self.assertEqual([e.mode for e in entries], ["same", "frames", "same"])
+        self.assertEqual(entries[1].count, 8)
+        out = sq.render(sq.analyse(lines, 0, 0, 0, 10), 300)
+        self.assertIn("7 more stack frames (L3–L9)", out)
+
+    def test_one_line_warnings_with_common_prefix_list_their_names(self):
+        lines = [f"npm warn deprecated pkg{c}@1.0: old stuff" for c in "abcde"]
+        entries = sq.group(lines)
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0].items, ["pkga@1.0", "pkgb@1.0", "pkgc@1.0", "pkgd@1.0", "pkge@1.0"])
+
+    def test_multiline_warning_blocks_are_not_prefix_merged(self):
+        lines = ["npm warn EBADENGINE Unsupported engine {",
+                 "npm warn EBADENGINE   package: 'karma@1.7.1',",
+                 "npm warn EBADENGINE   current: { node: 'v22' }",
+                 "npm warn EBADENGINE }"]
+        self.assertEqual(len(sq.group(lines)), 4)
+
+
 class AnalyseTest(unittest.TestCase):
+    def test_spare_budget_shows_plain_lines(self):
+        # regression: "added 493 packages" sat between warnings and the tail and was hidden
+        lines = [f"warning: w{c}" for c in "abcdefghij"] + ["added 493 packages"] + [f"t{c}" for c in "abcdefghij"]
+        rep = sq.analyse(lines, head=0, tail=5, context=0, budget=60)
+        self.assertEqual(len(rep.shown), len(rep.entries))
+
+    def test_pseudo_files_are_not_locations(self):
+        rep = sq.analyse(['  File "<string>", line 1', "SyntaxError: bad"], 0, 0, 2, 10)
+        self.assertEqual(rep.locations, [])
+
+
     def test_budget_prefers_errors_over_head(self):
         lines = [f"noise line {chr(65 + i % 26)}{i}" for i in range(500)]
         lines[250] = "error: the real problem"

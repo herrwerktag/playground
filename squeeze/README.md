@@ -9,7 +9,11 @@ nur das Relevante, **ohne etwas zu verlieren**:
 
 - **behält:** Fehler, Fehlschläge, Exceptions, vollständige Tracebacks, Kontext drumherum, Anfang und Ende der Ausgabe
 - **fasst zusammen:** Zeilen, die sich nur in Zahlen unterscheiden (`test_1 PASSED` … `test_1499 PASSED`), Fortschrittsbalken (`\r`), ANSI-Farben
+- **faltet Stacktraces** (JS, Java, C#, Go: `at fn (datei.js:12:3)`) auf den ersten Frame zusammen
+- **bündelt einzeilige Warnungen** mit gleichem Präfix: `… 20 more 'npm warn deprecated': request@2.88.2, glob@7.2.3, …`
+  (mehrzeilige Blöcke wie `npm warn EBADENGINE {…}` bleiben intakt)
 - **merged nie** unterschiedliche Fehlerzeilen, damit jeder Fehlschlag sichtbar bleibt
+- **blendet nichts ohne Not aus:** Freies Budget wird mit den übrigen Zeilen aufgefüllt
 - **sammelt** die Fundstellen (`datei:zeile`) aus Python, GCC/Clang/Rust/Go (`pfad:zeile:spalte`) und TypeScript (`datei(zeile,spalte)`)
 - **speichert** das komplette, bereinigte Log. Jede gezeigte Zeile trägt ihre Zeilennummer
   im Log, und Lücken werden als `… 230 lines omitted (L2–L231) …` angezeigt. Holen lässt sich das gezielt mit
