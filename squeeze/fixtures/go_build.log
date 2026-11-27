@@ -1,0 +1,5 @@
+# example.com/gob
+./main.go:2:16: "os" imported and not used
+./main.go:4:6: declared and not used: x
+./main.go:4:14: cannot use "hello" (untyped string constant) as int value in variable declaration
+./main.go:5:14: undefined: y

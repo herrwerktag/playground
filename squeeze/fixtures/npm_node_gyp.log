@@ -1,0 +1,101 @@
+npm warn deprecated inflight@1.0.6: This module is not supported, and leaks memory. Do not use it. Check out lru-cache if you want a good and tested way to coalesce async requests by a key value, which is much more comprehensive and powerful.
+npm warn deprecated rimraf@2.7.1: Rimraf versions prior to v4 are no longer supported
+npm warn deprecated har-validator@5.1.5: this library is no longer supported
+npm warn deprecated glob@7.2.3: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
+npm warn deprecated are-we-there-yet@1.1.7: This package is no longer supported.
+npm warn deprecated osenv@0.1.5: This package is no longer supported.
+npm warn deprecated uuid@3.4.0: uuid@10 and below is no longer supported.  For ESM codebases, update to uuid@latest.  For CommonJS codebases, use uuid@11 (but be aware this version will likely be deprecated in 2028).
+npm warn deprecated npmlog@4.1.2: This package is no longer supported.
+npm warn deprecated gauge@2.7.4: This package is no longer supported.
+npm warn deprecated glob@7.1.7: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
+npm warn deprecated request@2.88.2: request has been deprecated, see https://github.com/request/request/issues/3142
+npm warn deprecated fstream@1.0.12: This package is no longer supported.
+npm warn deprecated tar@2.2.2: Old versions of tar are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
+npm warn deprecated node-sass@4.14.1: Node Sass is no longer supported. Please use `sass` or `sass-embedded` instead.
+
+> node-sass@4.14.1 install
+> node scripts/install.js
+
+Downloading binary from https://github.com/sass/node-sass/releases/download/v4.14.1/linux-x64-127_binding.node
+Cannot download "https://github.com/sass/node-sass/releases/download/v4.14.1/linux-x64-127_binding.node":
+
+HTTP error 404 Not Found
+
+Hint: If github.com is not accessible in your location
+      try setting a proxy via HTTP_PROXY, e.g.
+
+      export HTTP_PROXY=http://example.com:1234
+
+or configure npm proxy via
+
+      npm config set proxy http://example.com:8080
+
+> node-sass@4.14.1 postinstall
+> node scripts/build.js
+
+Building: /opt/node22/bin/node /work/proj/node_modules/node-gyp/bin/node-gyp.js rebuild --verbose --libsass_ext= --libsass_cflags= --libsass_ldflags= --libsass_library=
+gyp info it worked if it ends with ok
+gyp verb cli [
+gyp verb cli   '/opt/node22/bin/node',
+gyp verb cli   '/work/proj/node_modules/node-gyp/bin/node-gyp.js',
+gyp verb cli   'rebuild',
+gyp verb cli   '--verbose',
+gyp verb cli   '--libsass_ext=',
+gyp verb cli   '--libsass_cflags=',
+gyp verb cli   '--libsass_ldflags=',
+gyp verb cli   '--libsass_library='
+gyp verb cli ]
+gyp info using node-gyp@3.8.0
+gyp info using node@22.23.5 | linux | x64
+gyp verb command rebuild []
+gyp verb command clean []
+gyp verb clean removing "build" directory
+gyp verb command configure []
+gyp verb check python checking for Python executable "python2" in the PATH
+gyp verb `which` failed Error: not found: python2
+gyp verb `which` failed     at getNotFoundError (/work/proj/node_modules/which/which.js:13:12)
+gyp verb `which` failed     at F (/work/proj/node_modules/which/which.js:68:19)
+gyp verb `which` failed     at E (/work/proj/node_modules/which/which.js:80:29)
+gyp verb `which` failed     at /work/proj/node_modules/which/which.js:89:16
+gyp verb `which` failed     at /work/proj/node_modules/isexe/index.js:42:5
+gyp verb `which` failed     at /work/proj/node_modules/isexe/mode.js:8:5
+gyp verb `which` failed     at FSReqCallback.oncomplete (node:fs:196:21)
+gyp verb `which` failed  python2 Error: not found: python2
+gyp verb `which` failed     at getNotFoundError (/work/proj/node_modules/which/which.js:13:12)
+gyp verb `which` failed     at F (/work/proj/node_modules/which/which.js:68:19)
+gyp verb `which` failed     at E (/work/proj/node_modules/which/which.js:80:29)
+gyp verb `which` failed     at /work/proj/node_modules/which/which.js:89:16
+gyp verb `which` failed     at /work/proj/node_modules/isexe/index.js:42:5
+gyp verb `which` failed     at /work/proj/node_modules/isexe/mode.js:8:5
+gyp verb `which` failed     at FSReqCallback.oncomplete (node:fs:196:21) {
+gyp verb `which` failed   code: 'ENOENT'
+gyp verb `which` failed }
+gyp verb check python checking for Python executable "python" in the PATH
+gyp verb `which` succeeded python /usr/local/bin/python
+(node:622) [DEP0060] DeprecationWarning: The `util._extend` API is deprecated. Please use Object.assign() instead.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+gyp ERR! configure error
+gyp ERR! stack Error: Command failed: /usr/local/bin/python -c import sys; print "%s.%s.%s" % sys.version_info[:3];
+gyp ERR! stack   File "<string>", line 1
+gyp ERR! stack     import sys; print "%s.%s.%s" % sys.version_info[:3];
+gyp ERR! stack                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+gyp ERR! stack SyntaxError: Missing parentheses in call to 'print'. Did you mean print(...)?
+gyp ERR! stack
+gyp ERR! stack     at genericNodeError (node:internal/errors:983:15)
+gyp ERR! stack     at wrappedFn (node:internal/errors:537:14)
+gyp ERR! stack     at ChildProcess.exithandler (node:child_process:417:12)
+gyp ERR! stack     at ChildProcess.emit (node:events:519:28)
+gyp ERR! stack     at maybeClose (node:internal/child_process:1101:16)
+gyp ERR! stack     at ChildProcess._handle.onexit (node:internal/child_process:304:5)
+gyp ERR! System Linux 6.x
+gyp ERR! command "/opt/node22/bin/node" "/work/proj/node_modules/node-gyp/bin/node-gyp.js" "rebuild" "--verbose" "--libsass_ext=" "--libsass_cflags=" "--libsass_ldflags=" "--libsass_library="
+gyp ERR! cwd /work/proj/node_modules/node-sass
+gyp ERR! node -v v22.23.5
+gyp ERR! node-gyp -v v3.8.0
+gyp ERR! not ok
+Build failed with error code: 1
+npm error code 1
+npm error path /work/proj/node_modules/node-sass
+npm error command failed
+npm error command sh -c node scripts/build.js
+npm error A complete log of this run can be found in: /home/user/.npm/_logs/2026-11-27T17_51_42_406Z-debug-0.log

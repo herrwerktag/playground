@@ -1,0 +1,23 @@
+--- FAIL: TestFail (0.00s)
+    m_test.go:5: want 3, got 2
+--- FAIL: TestPanic (0.00s)
+panic: runtime error: index out of range [5] with length 1 [recovered]
+	panic: runtime error: index out of range [5] with length 1
+
+goroutine 19 [running]:
+testing.tRunner.func1.2({0x567de0, 0xc0000b8030})
+	/usr/local/go1.24.7/src/testing/testing.go:1734 +0x21c
+testing.tRunner.func1()
+	/usr/local/go1.24.7/src/testing/testing.go:1737 +0x35e
+panic({0x567de0?, 0xc0000b8030?})
+	/usr/local/go1.24.7/src/runtime/panic.go:792 +0x132
+example.com/gop.get(...)
+	/work/proj/m_test.go:3
+example.com/gop.TestPanic(0xc000082a80?)
+	/work/proj/m_test.go:6 +0x18
+testing.tRunner(0xc000082a80, 0x5843b0)
+	/usr/local/go1.24.7/src/testing/testing.go:1792 +0xf4
+created by testing.(*T).Run in goroutine 1
+	/usr/local/go1.24.7/src/testing/testing.go:1851 +0x413
+FAIL	example.com/gop	0.004s
+FAIL

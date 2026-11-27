@@ -1,0 +1,4 @@
+a.ts(2,52): error TS2551: Property 'nme' does not exist on type 'User'. Did you mean 'name'?
+a.ts(3,19): error TS2322: Type 'string' is not assignable to type 'number'.
+a.ts(4,7): error TS2345: Argument of type '{ id: number; }' is not assignable to parameter of type 'User'.
+  Property 'name' is missing in type '{ id: number; }' but required in type 'User'.

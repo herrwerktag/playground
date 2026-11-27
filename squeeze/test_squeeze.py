@@ -112,6 +112,11 @@ class AnalyseTest(unittest.TestCase):
                           "/usr/include/c++/13/bits/stl_algo.h:9:1: error: deep"], 0, 0, 0, 10)
         self.assertEqual(rep.locations, ["/home/me/proj/src/a.cpp:7"])
 
+    def test_warnings_next_to_errors_are_not_locations(self):
+        rep = sq.analyse(["src/util.py:88: DeprecationWarning: old", "Traceback (most recent call last):",
+                          '  File "src/app.py", line 42, in main', "ValueError: x"], 0, 0, 2, 10)
+        self.assertEqual(rep.locations, ["src/app.py:42"])
+
     def test_pseudo_files_are_not_locations(self):
         rep = sq.analyse(['  File "<string>", line 1', "SyntaxError: bad"], 0, 0, 2, 10)
         self.assertEqual(rep.locations, [])
@@ -172,6 +177,73 @@ class CliTest(unittest.TestCase):
         p, _ = run_cli(["--timeout", "0.5", "--", sys.executable, "-c", "import time; time.sleep(5)"])
         self.assertEqual(p.returncode, 124)
         self.assertIn("timeout", p.stdout)
+
+
+FIXTURES = os.path.join(HERE, "fixtures")
+
+
+def squeeze_fixture(name, budget=60):
+    with open(os.path.join(FIXTURES, name + ".log"), encoding="utf-8") as f:
+        lines = sq.clean(f.read())
+    rep = sq.analyse(lines, head=5, tail=15, context=2, budget=budget, failed=True)
+    return rep, sq.render(rep, 300)
+
+
+class RealWorldTest(unittest.TestCase):
+    """Real outputs captured from real tools. Each test pins down what once went wrong."""
+
+    def test_gcc_template_errors(self):
+        rep, out = squeeze_fixture("gcc_templates")
+        self.assertEqual(rep.errors, 7)  # was 49: "note: ... failed" lines counted as errors
+        self.assertEqual(rep.locations, ["main.cpp:14", "main.cpp:15", "main.cpp:11", "main.cpp:13"])
+        for user_line in ("main.cpp:11:17:   required from here", "main.cpp:13:14:   required from here"):
+            self.assertIn(user_line, out)
+
+    def test_npm_node_gyp_root_cause_survives(self):
+        rep, out = squeeze_fixture("npm_node_gyp")
+        self.assertIn("SyntaxError: Missing parentheses in call to 'print'", out)
+        self.assertNotIn("gyp verb `which` failed", out)  # a harmless probe, not the failure
+        self.assertEqual(rep.error_blocks, 2)
+        self.assertNotIn("<string>:1", rep.locations)
+
+    def test_npm_success_line_is_visible(self):
+        _, out = squeeze_fixture("npm_deprecations")
+        self.assertIn("added 493 packages", out)  # was hidden despite free budget
+        self.assertIn("more 'npm warn deprecated'", out)
+
+    def test_java_stack_shows_user_frames(self):
+        rep, out = squeeze_fixture("java_exception")
+        self.assertIn("at App.depth(App.java:3)  (×31)", out)
+        self.assertIn("at App.main(App.java:4)", out)
+        self.assertEqual(rep.locations, ["App.java:3", "App.java:4"])  # was the JDK's Preconditions.java
+
+    def test_go_build_errors_without_severity_word(self):
+        rep, _ = squeeze_fixture("go_build")
+        self.assertEqual(rep.errors, 4)  # was 0
+        self.assertEqual(rep.locations, ["main.go:2", "main.go:4", "main.go:5"])
+
+    def test_go_test_panic(self):
+        rep, out = squeeze_fixture("go_test_panic")
+        self.assertIn("m_test.go:5", rep.locations)
+        self.assertIn("index out of range [5] with length 1", out)
+
+    def test_compilers_that_already_worked(self):
+        self.assertEqual(squeeze_fixture("cargo")[0].locations, ["src/main.rs:6", "src/main.rs:7"])
+        self.assertEqual(squeeze_fixture("tsc")[0].locations, ["a.ts:2", "a.ts:3", "a.ts:4"])
+        self.assertEqual(squeeze_fixture("javac")[0].locations, ["Bad.java:2"])
+
+    def test_pytest_keeps_summary_and_every_failure(self):
+        rep, out = squeeze_fixture("pytest")
+        self.assertIn("6 failed, 41 passed", out)
+        for case in ["test_bad[0]", "test_bad[4]", "test_key"]:
+            self.assertIn(f"FAILED test_calc.py::{case}", out)
+        self.assertEqual(rep.locations, ["test_calc.py:2", "test_calc.py:6", "test_calc.py:9"])
+
+    def test_tight_budget_still_keeps_the_essentials(self):
+        _, out = squeeze_fixture("gcc_templates", budget=12)
+        self.assertIn("main.cpp:14:35: error: no match for ‘operator<<’", out)  # the first error
+        _, out = squeeze_fixture("npm_node_gyp", budget=12)
+        self.assertIn("npm error command failed", out)  # the verdict
 
 
 if __name__ == "__main__":

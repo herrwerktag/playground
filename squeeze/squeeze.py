@@ -48,6 +48,13 @@ DIAG_RE = re.compile(r"^\S+?:\d+(?::\d+)?:\s+(fatal error|error|warning|note|rem
 QUIET_LEVEL_RE = re.compile(
     r"^(?:\S+ )?(?:verb|verbose|sill|silly|timing|http|info|debug|trace)\s|^\[?(?:DEBUG|TRACE|VERBOSE)\]?[:\s]"
 )
+# A diagnostic without a severity word, as Go prints them: "./main.go:5:14: undefined: y".
+BARE_DIAG_RE = re.compile(r"^\.{0,2}/?[\w./+-]+\.\w+:\d+:\d+: \S")
+# Stack frames inside runtimes and libraries, as opposed to the user's own code.
+LIB_FRAME_RE = re.compile(
+    r"\bat (?:java\.|javax\.|jdk\.|sun\.|com\.sun\.|kotlin\.|scala\.|org\.junit\.|org\.apache\.maven\.)|"
+    r"\bat node:|\(node:|node_modules|internal/|\((native|<anonymous>)\)|/usr/|/opt/"
+)
 # Lines that point from deep inside a library back to the user's code.
 CAUSE_RE = re.compile(r"required from here|^\s*--> \S+:\d+")
 # Result lines worth keeping even when nothing failed.
@@ -86,7 +93,7 @@ class Entry:
     """One line, or a run of consecutive lines collapsed into one entry.
 
     mode "same":   lines that only differ in their numbers (shown: first, last)
-    mode "frames": a stack trace's frames                  (shown: first, count)
+    mode "frames": a stack trace's frames                  (shown: first, count, frames in user code)
     mode "prefix": one-line warnings sharing a prefix,
                    e.g. "npm warn deprecated X: ..."        (shown: first, names of the rest)
     """
@@ -99,6 +106,7 @@ class Entry:
     mode: str = "same"
     prefix: str = ""
     items: list[str] = field(default_factory=list)
+    user_frames: list[int] = field(default_factory=list)  # line indices of frames in the user's code
 
     @property
     def count(self) -> int:
@@ -111,6 +119,7 @@ class Report:
     entries: list[Entry]
     shown: list[int]  # indices into entries
     errors: int = 0
+    error_blocks: int = 0
     warnings: int = 0
     first_error: int | None = None  # 0-based line index
     last_error: int | None = None
@@ -130,13 +139,15 @@ def clean(raw: str) -> list[str]:
     return out
 
 
-def classify(text: str) -> str:
+def classify(text: str, failed: bool = True) -> str:
     m = DIAG_RE.match(text)
     if m:
         sev = m.group(1)
         return "error" if "error" in sev else "warning" if sev == "warning" else "plain"
     if QUIET_LEVEL_RE.match(text):
         return "plain"
+    if failed and BARE_DIAG_RE.match(text):
+        return "error"
     if (ERROR_RE.search(text) or EXC_NAME_RE.search(text)) and not BENIGN_RE.search(text):
         return "error"
     if WARNING_RE.search(text):
@@ -155,11 +166,23 @@ def split_prefix(line: str) -> tuple[str, str] | None:
     return " ".join(parts[:3]), parts[3].split()[0].rstrip(":,")
 
 
-def group(lines: list[str]) -> list[Entry]:
+def prefix_of(e: Entry) -> str | None:
+    """The prefix a run of one-line warnings shares, if e can start or extend such a run."""
+    if e.kind != "warning":
+        return None
+    if e.mode == "prefix":
+        return e.prefix
+    if e.mode == "same" and e.count == 1:
+        p = split_prefix(e.text)
+        return p[0] if p else None
+    return None
+
+
+def group(lines: list[str], failed: bool = True) -> list[Entry]:
     entries: list[Entry] = []
     prev_key = None
     for i, line in enumerate(lines):
-        kind = classify(line)
+        kind = classify(line, failed)
         # Error lines are only merged when exactly identical: distinct failures must stay visible.
         key = (kind, line) if kind == "error" else (kind, DIGITS_RE.sub("#", line))
         cur = entries[-1] if entries else None
@@ -167,12 +190,14 @@ def group(lines: list[str]) -> list[Entry]:
         pre = split_prefix(line) if kind == "warning" else None
 
         if cur and is_frame and (cur.mode == "frames" or (cur.count == 1 and FRAME_RE.search(cur.text))):
-            cur.mode = "frames"
+            if cur.mode != "frames":
+                cur.mode = "frames"
+                cur.user_frames = [cur.first] if not LIB_FRAME_RE.search(cur.text) else []
+            if not LIB_FRAME_RE.search(line):
+                cur.user_frames.append(i)
         elif cur and cur.mode == "same" and key == prev_key and line.strip():
             pass
-        elif cur and pre and cur.kind == "warning" and cur.mode in ("same", "prefix") and \
-                (cur.prefix or (split_prefix(cur.last_text) or ("", ""))[0]) == pre[0] and \
-                (cur.mode == "prefix" or cur.count == 1):
+        elif cur and pre and prefix_of(cur) == pre[0]:
             if cur.mode != "prefix":
                 cur.mode, cur.prefix = "prefix", pre[0]
                 cur.items = [split_prefix(cur.text)[1]]  # type: ignore[index]
@@ -235,21 +260,26 @@ def key_errors(entries: list[Entry], max_gap: int = 3) -> set[int]:
 def find_locations(lines: list[str], entries: list[Entry], tb: set[int], limit: int = 12) -> list[str]:
     seen: dict[str, None] = {}
     for ei, e in enumerate(entries):
-        if e.kind != "error" and ei not in tb:
+        if e.kind != "error" and ei not in tb and e.mode != "frames":
             continue
-        # look at the error line and two lines around it, where locations usually live
-        for idx in range(max(0, e.first - 2), min(len(lines), e.last + 3)):
+        if e.mode == "frames":  # only the frames in the user's code
+            idxs = e.user_frames
+        else:  # the error line and two lines around it, where locations usually live
+            idxs = list(range(max(0, e.first - 2), min(len(lines), e.last + 3)))
+        for idx in idxs:
+            if LIB_FRAME_RE.search(lines[idx]) or classify(lines[idx]) == "warning":
+                continue  # library internals and warnings that merely sit next to an error
             for rx in LOCATION_RES:
                 for m in rx.finditer(lines[idx]):
                     path, line_no = m.group(1), m.group(2)
                     if LOCATION_IGNORE.search(path):
                         continue
-                    seen.setdefault(f"{path}:{line_no}", None)
+                    seen.setdefault(f"{path.removeprefix('./')}:{line_no}", None)
     return list(seen)[:limit]
 
 
-def analyse(lines: list[str], head: int, tail: int, context: int, budget: int) -> Report:
-    entries = group(lines)
+def analyse(lines: list[str], head: int, tail: int, context: int, budget: int, failed: bool = True) -> Report:
+    entries = group(lines, failed)
     n = len(entries)
     prio: dict[int, int] = {}
 
@@ -293,6 +323,8 @@ def analyse(lines: list[str], head: int, tail: int, context: int, budget: int) -
         shown=shown,
         errors=sum(1 for e in entries if e.kind == "error"),
         warnings=sum(1 for e in entries if e.kind == "warning"),
+        error_blocks=sum(1 for i, e in enumerate(entries)
+                         if e.kind == "error" and (i == 0 or entries[i - 1].kind != "error")),
         first_error=errs[0].first if errs else None,
         last_error=errs[-1].first if errs else None,
         locations=find_locations(lines, entries, tb),
@@ -319,7 +351,15 @@ def render(rep: Report, max_chars: int) -> str:
         mark = {"error": "!", "warning": "~"}.get(e.kind, " ")
         out.append(f"{e.first + 1:>{num_w}}{mark}│ {clip(e.text)}")
         if e.mode == "frames" and e.count > 1:
-            out.append(f"{'':>{num_w}} ┆ … {e.count - 1} more stack frames (L{e.first + 2}–L{e.last + 1}) …")
+            mine = [k for k in e.user_frames if k != e.first]
+            note = ", in your code:" if mine else ""
+            out.append(f"{'':>{num_w}} ┆ … {e.count - 1} more stack frames (L{e.first + 2}–L{e.last + 1}){note} …")
+            seen: dict[str, list[int]] = {}
+            for k in mine:
+                seen.setdefault(rep.lines[k].strip(), []).append(k)
+            for text, ks in list(seen.items())[:4]:
+                times = f"  (×{len(ks)})" if len(ks) > 1 else ""
+                out.append(f"{ks[0] + 1:>{num_w}}{mark}│ {clip(rep.lines[ks[0]])}{times}")
         elif e.mode == "prefix" and e.count > 2:
             names = ", ".join(e.items[1:])
             out.append(f"{'':>{num_w}} ┆ … {e.count - 1} more '{e.prefix}' (L{e.first + 2}–L{e.last + 1}): {clip(names)}")
@@ -334,6 +374,8 @@ def render(rep: Report, max_chars: int) -> str:
 
 def summary(rep: Report, shown_lines: int) -> str:
     err = f"errors: {rep.errors}"
+    if rep.error_blocks and rep.error_blocks != rep.errors:
+        err = f"errors: {rep.error_blocks} block{'s' * (rep.error_blocks > 1)} ({rep.errors} lines)"
     if rep.first_error is not None:
         err += f" (first L{rep.first_error + 1}, last L{rep.last_error + 1})"  # type: ignore[operator]
     parts = [err, f"warnings: {rep.warnings}", f"shown {shown_lines}/{len(rep.lines)} lines"]
@@ -394,7 +436,6 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max-chars", type=int, default=300, help="truncate very long lines (default 300)")
     ap.add_argument("--log", help="where to write the full cleaned log (default: $SQUEEZE_DIR or /tmp/squeeze)")
     ap.add_argument("--timeout", type=float, help="kill the command after this many seconds")
-    ap.add_argument("--full-under", type=int, default=40, help="print everything if output has at most this many lines")
     args = ap.parse_args(argv)
 
     log_path = args.log or default_log_path()
@@ -424,12 +465,10 @@ def main(argv: list[str] | None = None) -> int:
     status = "timeout" if timed_out else (f"exit {code}" if code is not None else "stdin")
     header = f"$ {label}  → {status} · {elapsed:.1f}s · {len(lines)} lines · log: {log_path}"
 
-    if len(lines) <= args.full_under:
-        rep = analyse(lines, head=len(lines), tail=0, context=0, budget=len(lines) or 1)
-    else:
-        rep = analyse(lines, args.head, args.tail, args.context, args.budget)
+    # From stdin the exit code is unknown; then assume failure so bare diagnostics still count.
+    rep = analyse(lines, args.head, args.tail, args.context, args.budget, failed=code != 0)
     body = render(rep, args.max_chars)
-    shown_lines = sum(1 if rep.entries[i].mode != "same" else min(rep.entries[i].count, 2) for i in rep.shown)
+    shown_lines = sum(1 for line in body.splitlines() if "│" in line)
 
     print(header)
     print(summary(rep, shown_lines))

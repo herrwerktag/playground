@@ -1,0 +1,12 @@
+Bad.java:2: error: incompatible types: String cannot be converted to int
+  public static void main(String[] a) { int x = "s"; undefinedCall(); String s = 5; }
+                                                ^
+Bad.java:2: error: cannot find symbol
+  public static void main(String[] a) { int x = "s"; undefinedCall(); String s = 5; }
+                                                     ^
+  symbol:   method undefinedCall()
+  location: class Bad
+Bad.java:2: error: incompatible types: int cannot be converted to String
+  public static void main(String[] a) { int x = "s"; undefinedCall(); String s = 5; }
+                                                                                 ^
+3 errors

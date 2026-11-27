@@ -1,0 +1,91 @@
+........................................FFFFFF.                          [100%]
+=================================== FAILURES ===================================
+_________________________________ test_bad[0] __________________________________
+
+i = 0
+
+    @pytest.mark.parametrize("i", range(5))
+>   def test_bad(i): assert divide(10, i) > i * 100, f"case {i}"
+                            ^^^^^^^^^^^^^
+
+test_calc.py:6:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+a = 10, b = 0
+
+>   def divide(a, b): return a / b
+                             ^^^^^
+E   ZeroDivisionError: division by zero
+
+test_calc.py:2: ZeroDivisionError
+_________________________________ test_bad[1] __________________________________
+
+i = 1
+
+    @pytest.mark.parametrize("i", range(5))
+>   def test_bad(i): assert divide(10, i) > i * 100, f"case {i}"
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: case 1
+E   assert 10.0 > (1 * 100)
+E    +  where 10.0 = divide(10, 1)
+
+test_calc.py:6: AssertionError
+_________________________________ test_bad[2] __________________________________
+
+i = 2
+
+    @pytest.mark.parametrize("i", range(5))
+>   def test_bad(i): assert divide(10, i) > i * 100, f"case {i}"
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: case 2
+E   assert 5.0 > (2 * 100)
+E    +  where 5.0 = divide(10, 2)
+
+test_calc.py:6: AssertionError
+_________________________________ test_bad[3] __________________________________
+
+i = 3
+
+    @pytest.mark.parametrize("i", range(5))
+>   def test_bad(i): assert divide(10, i) > i * 100, f"case {i}"
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: case 3
+E   assert 3.3333333333333335 > (3 * 100)
+E    +  where 3.3333333333333335 = divide(10, 3)
+
+test_calc.py:6: AssertionError
+_________________________________ test_bad[4] __________________________________
+
+i = 4
+
+    @pytest.mark.parametrize("i", range(5))
+>   def test_bad(i): assert divide(10, i) > i * 100, f"case {i}"
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: case 4
+E   assert 2.5 > (4 * 100)
+E    +  where 2.5 = divide(10, 4)
+
+test_calc.py:6: AssertionError
+___________________________________ test_key ___________________________________
+
+    def test_key():
+        d = {"a": 1}
+>       assert d["b"] == 1
+               ^^^^^^
+E       KeyError: 'b'
+
+test_calc.py:9: KeyError
+=============================== warnings summary ===============================
+test_calc.py::test_warn
+  /work/proj/test_calc.py:11: DeprecationWarning: old api
+    import warnings; warnings.warn("old api", DeprecationWarning)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED test_calc.py::test_bad[0] - ZeroDivisionError: division by zero
+FAILED test_calc.py::test_bad[1] - AssertionError: case 1
+FAILED test_calc.py::test_bad[2] - AssertionError: case 2
+FAILED test_calc.py::test_bad[3] - AssertionError: case 3
+FAILED test_calc.py::test_bad[4] - AssertionError: case 4
+FAILED test_calc.py::test_key - KeyError: 'b'
+6 failed, 41 passed, 1 warning in 0.03s
